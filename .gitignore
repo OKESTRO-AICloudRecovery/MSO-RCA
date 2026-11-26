@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.DS_Store
+
+# 데이터셋·결과 (scripts/download_re2.sh 로 받음)
+data/
+results/
+cache/
