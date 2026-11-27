@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/OKESTRO-AICloudRecovery/MSO-RCA/actions/workflows/ci.yml/badge.svg)](https://github.com/OKESTRO-AICloudRecovery/MSO-RCA/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-![Python](https://img.shields.io/badge/python-3.9%2B-blue.svg)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)
 
 장애가 나면 증상은 여러 서비스에서 동시에 보입니다. 원인 서비스의 CPU가 오르고, 그 서비스를 부르는 서비스들의 응답 지연이 함께 늘어납니다.
 MSO-RCA는 시각 체계와 해상도가 서로 다른 세 가지 관측 데이터를 같은 시간 구간에 정렬한 뒤, 데이터 유형별 이상 점수를 융합해 원인 후보 순위를 매깁니다.
@@ -30,7 +30,7 @@ MSO-RCA는 시각 체계와 해상도가 서로 다른 세 가지 관측 데이�
 pip install git+https://github.com/OKESTRO-AICloudRecovery/MSO-RCA.git
 ```
 
-Python 3.9 이상, 의존 패키지는 numpy·pandas·pyarrow 뿐입니다.
+Python 3.10 이상, 의존 패키지는 numpy·pandas·pyarrow 뿐입니다.
 
 ## 빠른 시작
 
