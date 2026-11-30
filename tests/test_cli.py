@@ -57,3 +57,20 @@ def test_cli_custom_source_combination(data_dir, tmp_path):
     assert main(base + ["compare", "--a", "m", "--b", "mt"]) == 0
     with pytest.raises(SystemExit):
         main(base + ["run", "--mode", "xyz"])
+
+
+def test_cli_export_records(data_dir, tmp_path):
+    out = str(tmp_path / "export.jsonl")
+    assert main(["--data", data_dir, "--out", str(tmp_path), "export", "--mode", "mlt", "--workers", "1", "--labels", "-o", out]) == 0
+    with open(out, encoding="utf-8") as f:
+        recs = [json.loads(line) for line in f]
+    assert len(recs) == 2
+    r = recs[0]
+    assert r["candidates"][0][0] == ROOT and r["root_cause"] == ROOT and r["fault"] == "cpu"
+    assert r["services"][ROOT]["cpu"] > 3 and r["evidence"][ROOT][0][1] >= r["evidence"][ROOT][-1][1]
+    assert r["call_graph"] and r["input_types"] == ["Metric", "Log", "Trace"]
+    out2 = str(tmp_path / "nolabel.jsonl")
+    assert main(["--data", data_dir, "--out", str(tmp_path), "export", "--mode", "ml", "--workers", "1", "-o", out2]) == 0
+    with open(out2, encoding="utf-8") as f:
+        r2 = json.loads(f.readline())
+    assert "root_cause" not in r2 and r2["call_graph"] == []

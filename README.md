@@ -93,6 +93,36 @@ RE2의 로그는 오류 키워드·신규 템플릿 신호가 약해 단독으�
 - 결정적 계산이라 몇 번을 돌려도 결과가 같습니다. Apple M4 Pro(8 프로세스)에서 두 모드 합쳐 약 5분.
 - 트레이스를 더하면 서비스 간 전파가 큰 네트워크 지연 유형의 AC@1이 80.0% → 90.0%로 오르고, 패킷 손실 유형은 76.7% → 73.3%로 조금 낮아집니다.
 
+## 다른 저장소와 연결
+
+`export`는 케이스마다 근본원인 후보, 서비스별 근거(특징 종류·z), 호출 그래프를 JSONL 한 줄로 내보냅니다.
+형식이 [incident-retriever](https://github.com/OKESTRO-AICloudRecovery/incident-retriever)의 사례 모음과
+[rca-reasoning](https://github.com/OKESTRO-AICloudRecovery/rca-reasoning)의 가설·프롬프트 입력에 맞춰져 있어 그대로 이어 쓸 수 있습니다.
+
+```bash
+python -m mso_rca --data ./data export --mode mlt --labels -o re2.jsonl   # --labels: 정답 포함(평가용)
+python -m incident_retriever eval re2.jsonl --label fault -k 5             # 같은 장애 유형 사례 검색 평가
+```
+
+```python
+import json
+from rca_reasoning import build_prompt, generate_hypotheses
+
+rec = json.loads(open("re2.jsonl").readline())
+evidence = {svc: [(kind, z) for kind, z, *_ in evs] for svc, evs in rec["evidence"].items()}
+hyps = generate_hypotheses([tuple(c) for c in rec["candidates"]], evidence)
+messages, schema = build_prompt("…관측 요약…", rec["candidates"], hyps)
+```
+
+RE2 180건(Metric+Log+Trace)으로 이어 본 결과입니다.
+
+| 연결 | 측정 | 결과 |
+|---|---|---|
+| → incident-retriever | 같은 장애 유형의 다른 케이스를 상위 5건 안에서 찾는 비율 (leave-one-out) | hit@5 95.0%, MRR 0.844 (무작위 59.1%) |
+| → rca-reasoning | 1순위 후보가 맞은 166건에서 1순위 가설의 장애 유형이 맞은 비율 | 50.6% (지연 27/27, 디스크 25/30, CPU 22/30, 소켓 7/29, 메모리 3/28, 패킷 손실 0/22) |
+
+메모리 누수와 패킷 손실은 RE2에서 원인 서비스의 고유 신호보다 지연·오류 증상이 먼저 커서, 신호 조합만으로 유형을 가리기 어렵습니다.
+
 ## 모듈
 
 | 모듈 | 내용 |
@@ -104,7 +134,7 @@ RE2의 로그는 오류 키워드·신규 템플릿 신호가 약해 단독으�
 | `mso_rca.fusion` | 데이터 유형 가중 융합, 근본 원인 순위, 후처리 확장 지점 |
 | `mso_rca.evaluate` | AC@k, Avg@5 |
 | `mso_rca.pipeline` | 케이스별 특징 캐시와 병렬 적재 |
-| `mso_rca.cli` | `check` · `run` · `compare` · `case` 명령 |
+| `mso_rca.cli` | `check` · `run` · `compare` · `case` · `export` 명령 |
 
 ## 테스트
 

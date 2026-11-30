@@ -6,6 +6,7 @@
   python -m mso_rca run --mode mt            임의 조합 (m·l·t 글자 또는 metric,trace 처럼 이름 목록)
   python -m mso_rca compare [--a ml --b mlt] 두 결과 비교
   python -m mso_rca case <케이스명> --mode mlt 단일 케이스 상세 근거 출력
+  python -m mso_rca export --mode mlt        케이스별 후보·근거·호출 그래프 JSONL (다른 도구 입력용)
 """
 from __future__ import annotations
 
@@ -324,6 +325,59 @@ def cmd_case(args) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- export
+def case_record(case, res, top: int = 5, per_service: int = 5, labels: bool = False) -> Dict:
+    """분석 결과 한 건 → 다른 도구 입력용 레코드.
+
+    services 는 incident-retriever 사례 모음의 형식(서비스 → 특징 종류 → 최대 z),
+    candidates·evidence 는 rca-reasoning generate_hypotheses/build_prompt 의 입력 형식이다.
+    """
+    names = [s for s, _ in res.ranking[:top]]
+    services, evidence = {}, {}
+    for svc in names:
+        evs = res.evidence.get(svc, [])
+        kinds: Dict[str, float] = {}
+        for e in evs:
+            kinds[e.kind] = round(max(kinds.get(e.kind, float("-inf")), e.z), 3)
+        services[svc] = kinds
+        evidence[svc] = [[e.kind, round(e.z, 3), e.source, e.name] for e in evs[:per_service]]
+    edges = sorted(res.edges, key=lambda e: -res.edge_z.get(f"{e[0]}->{e[1]}", 0.0))
+    rec = {
+        "id": case.name,
+        "system": case.system,
+        "input_types": [SOURCE_LABEL[s] for s in res.sources_used],
+        "candidates": [[s, round(v, 4)] for s, v in res.ranking[:top]],
+        "services": services,
+        "evidence": evidence,
+        "call_graph": [[a, b_, n, round(res.edge_z.get(f"{a}->{b_}", 0.0), 3)] for a, b_, n in edges[:20]],
+        "text": f"{case.system} 근본 원인 후보: " + ", ".join(names),
+    }
+    if labels:   # 정답(평가용). 운영 데이터 내보내기에는 쓰지 않는다
+        rec.update({"root_cause": case.root_cause, "fault": case.fault})
+    return rec
+
+
+def cmd_export(args) -> int:
+    mode, sources = resolve_mode(args.mode)
+    cases = list_cases(args.data, args.dataset)
+    if not cases:
+        print(f"데이터가 없습니다: {args.data}")
+        return 1
+    out = args.output or os.path.join(args.out, f"export_{mode}.jsonl")
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    recs = {}
+
+    def on_case(name, srcs):
+        recs[name] = analyze(srcs)
+
+    load_all(cases, sources, args.cache, args.workers, _progress, on_case)
+    with open(out, "w", encoding="utf-8") as f:
+        for c in cases:
+            f.write(json.dumps(case_record(c, recs[c.name], args.top, args.per_service, args.labels), ensure_ascii=False) + "\n")
+    print(f"  내보내기 {len(cases)}건 ({mode_label(mode)}{', 정답 포함' if args.labels else ''}) → {out}")
+    return 0
+
+
 # --------------------------------------------------------------------------- main
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="mso_rca", description="Multi-Source Observability RCA")
@@ -346,6 +400,16 @@ def main(argv=None) -> int:
     s.add_argument("--a", default="ml", help="기준 조합 (기본 ml)")
     s.add_argument("--b", default="mlt", help="비교 조합 (기본 mlt)")
     s.set_defaults(func=cmd_compare)
+
+    s = sub.add_parser("export", help="케이스별 후보·근거·호출 그래프를 JSONL로 (incident-retriever·rca-reasoning 입력)")
+    s.add_argument("--mode", default="mlt", help="입력 데이터 유형 조합 (기본 mlt)")
+    s.add_argument("--dataset", default="all", choices=["all", *SYSTEMS])
+    s.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1))
+    s.add_argument("--top", type=int, default=5, help="내보낼 후보 서비스 수")
+    s.add_argument("--per-service", type=int, default=5, help="서비스당 근거 수")
+    s.add_argument("--labels", action="store_true", help="정답(root_cause, fault) 포함 — 평가용")
+    s.add_argument("-o", "--output", help="출력 파일 (기본 <out>/export_<mode>.jsonl)")
+    s.set_defaults(func=cmd_export)
 
     s = sub.add_parser("case")
     s.add_argument("name")
