@@ -3,7 +3,8 @@
   python -m mso_rca check                    데이터셋·관측 데이터 유형 확인
   python -m mso_rca run --mode ml            Metric+Log 입력으로 전체 케이스 분석
   python -m mso_rca run --mode mlt           Metric+Log+Trace 입력으로 전체 케이스 분석
-  python -m mso_rca compare                  두 결과 비교 및 판정
+  python -m mso_rca run --mode mt            임의 조합 (m·l·t 글자 또는 metric,trace 처럼 이름 목록)
+  python -m mso_rca compare [--a ml --b mlt] 두 결과 비교
   python -m mso_rca case <케이스명> --mode mlt 단일 케이스 상세 근거 출력
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ import time
 import unicodedata
 from typing import Dict, List
 
-from . import MODE_LABEL, MODES, SOURCE_LABEL, __version__
+from . import SOURCE_LABEL, __version__, mode_label, resolve_mode
 from .align import BIN_SEC, SYSTEMS, WINDOW_SEC, list_cases, parse_case
 from .anomaly import KIND_LABEL
 from .evaluate import FAULTS, group_summary, rank_of, summarize
@@ -125,13 +126,12 @@ def _summary_rows(rows: List[Dict]) -> Dict:
 
 
 def cmd_run(args) -> int:
-    mode = args.mode
-    sources = MODES[mode]
+    mode, sources = resolve_mode(args.mode)
     cases = list_cases(args.data, args.dataset)
     if not cases:
         print(f"데이터가 없습니다: {args.data}")
         return 1
-    _title(f"[장애 원인 분석] 입력 데이터: {MODE_LABEL[mode]}  ({len(sources)}종)")
+    _title(f"[장애 원인 분석] 입력 데이터: {mode_label(mode)}  ({len(sources)}종)")
     print(f"  분석 대상   : {'RE2-OB, RE2-TT' if args.dataset == 'all' else _ds(args.dataset)} {len(cases)}건  /  병렬 작업 {args.workers}개")
     print(f"  입력 유형   : " + " + ".join(SOURCE_LABEL[s] for s in sources))
     t0 = time.time()
@@ -172,7 +172,7 @@ def cmd_run(args) -> int:
         w.writerows(rows)
     summary = _summary_rows(rows)
     summary.update({
-        "mode": mode, "mode_label": MODE_LABEL[mode], "input_types": [SOURCE_LABEL[s] for s in sources],
+        "mode": mode, "mode_label": mode_label(mode), "input_types": [SOURCE_LABEL[s] for s in sources],
         "n_cases": len(rows), "elapsed_sec": round(elapsed, 1), "volume": volume, "version": __version__,
     })
     with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as f:
@@ -203,39 +203,42 @@ def _print_summary(s: Dict) -> None:
 
 # --------------------------------------------------------------------------- compare
 def cmd_compare(args) -> int:
+    ma, mb = resolve_mode(args.a)[0], resolve_mode(args.b)[0]
+    la, lb = mode_label(ma), mode_label(mb)
+    w = max(10, len(la), len(lb))
     res = {}
-    for mode in ("ml", "mlt"):
+    for mode in (ma, mb):
         p = os.path.join(args.out, mode, "summary.json")
         if not os.path.exists(p):
             print(f"결과가 없습니다: {p}  → python -m mso_rca run --mode {mode} 먼저 실행")
             return 1
         with open(p, encoding="utf-8") as f:
             res[mode] = json.load(f)
-    a, b = res["ml"], res["mlt"]
-    _title("[결과 비교] Metric+Log  vs  Metric+Log+Trace")
+    a, b = res[ma], res[mb]
+    _title(f"[결과 비교] {la}  vs  {lb}")
 
     def row(label, x, y, key):
         d = (y[key] - x[key]) * 100
         return [label, _pct(x[key]), _pct(y[key]), f"{d:+.1f}%p"]
 
     rows = [row(f"전체 {k}", a["overall"], b["overall"], k) for k in ("AC@1", "AC@3", "Avg@5")]
-    print(_table(["지표", "Metric+Log", "Metric+Log+Trace", "변화"], rows, [16, 10, 16, 9]))
+    print(_table(["지표", la, lb, "변화"], rows, [16, w, w, 9]))
 
     rows = []
     for sys_key in sorted(a["by_system"]):
         rows.append(row(f"{_ds(sys_key)} AC@1", a["by_system"][sys_key], b["by_system"][sys_key], "AC@1"))
         rows.append(row(f"{_ds(sys_key)} Avg@5", a["by_system"][sys_key], b["by_system"][sys_key], "Avg@5"))
-    print(_table(["데이터셋별", "Metric+Log", "Metric+Log+Trace", "변화"], rows, [16, 10, 16, 9]))
+    print(_table(["데이터셋별", la, lb, "변화"], rows, [16, w, w, 9]))
 
     rows = [row(f"{k} ({FAULT_LABEL[k]})", a["by_fault"][k], b["by_fault"][k], "AC@1")
             for k in FAULTS if k in a["by_fault"]]
-    print(_table(["장애 유형별 AC@1", "Metric+Log", "Metric+Log+Trace", "변화"], rows, [22, 10, 16, 9]))
+    print(_table(["장애 유형별 AC@1", la, lb, "변화"], rows, [22, w, w, 9]))
 
     # 케이스 단위 변화
     def ranks(mode):
         with open(os.path.join(args.out, mode, "cases.csv"), encoding="utf-8") as f:
             return {r["case"]: int(r["rank"]) for r in csv.DictReader(f)}
-    ra, rb = ranks("ml"), ranks("mlt")
+    ra, rb = ranks(ma), ranks(mb)
     better = sum(1 for k in ra if rb[k] and (ra[k] == 0 or rb[k] < ra[k]))
     worse = sum(1 for k in ra if ra[k] and (rb[k] == 0 or rb[k] > ra[k]))
     print(f"\n  케이스 단위 정답 순위 변화: 개선 {better}건 / 악화 {worse}건 / 동일 {len(ra) - better - worse}건")
@@ -245,7 +248,7 @@ def cmd_compare(args) -> int:
         any(b["overall"][k] > a["overall"][k] for k in ("AC@1", "AC@3", "Avg@5"))
     print("\n  ▶ 요약")
     print(f"    - 입력 관측 데이터 유형 : {', '.join(b['input_types'])}  ({n_types}종)")
-    print(f"    - 트레이스 추가 효과    : AC@1 {_pct(a['overall']['AC@1'])} → {_pct(b['overall']['AC@1'])}, "
+    print(f"    - {la} → {lb} : AC@1 {_pct(a['overall']['AC@1'])} → {_pct(b['overall']['AC@1'])}, "
           f"Avg@5 {_pct(a['overall']['Avg@5'])} → {_pct(b['overall']['Avg@5'])}  →  "
           f"{'성능 향상 확인' if improved else '성능 향상 없음'}")
     return 0
@@ -258,13 +261,13 @@ def cmd_case(args) -> int:
         print(f"케이스가 없습니다: {path}")
         return 1
     case = parse_case(path)
-    sources = MODES[args.mode]
+    mode, sources = resolve_mode(args.mode)
     data = load_case_sources(case, sources, args.cache)
     res = analyze(data)
     names = [s for s, _ in res.ranking]
     r = rank_of(names, case.root_cause)
 
-    _title(f"[단일 케이스 분석] {case.name}  ({MODE_LABEL[args.mode]})")
+    _title(f"[단일 케이스 분석] {case.name}  ({mode_label(mode)})")
     print(f"  시스템 / 장애 유형 : {SYSTEMS.get(case.system, case.system)} / {case.fault} ({FAULT_LABEL.get(case.fault, '')})")
     print(f"  실제 근본 원인     : {case.root_cause}")
     print("\n  ▶ 입력 관측 데이터")
@@ -314,7 +317,7 @@ def cmd_case(args) -> int:
     }
     out_dir = os.path.join(args.out, "case")
     os.makedirs(out_dir, exist_ok=True)
-    p = os.path.join(out_dir, f"{case.name}.{args.mode}.json")
+    p = os.path.join(out_dir, f"{case.name}.{mode}.json")
     with open(p, "w", encoding="utf-8") as f:
         json.dump(context, f, ensure_ascii=False, indent=2)
     print(f"\n  AI 어시스턴트 입력 컨텍스트 저장: {os.path.relpath(p, os.getcwd())}")
@@ -334,18 +337,23 @@ def main(argv=None) -> int:
     s.set_defaults(func=cmd_check)
 
     s = sub.add_parser("run")
-    s.add_argument("--mode", required=True, choices=list(MODES))
+    s.add_argument("--mode", required=True, help="입력 데이터 유형 조합: ml, mlt, mt, t … 또는 metric,trace")
     s.add_argument("--dataset", default="all", choices=["all", *SYSTEMS])
     s.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1))
     s.set_defaults(func=cmd_run)
 
     s = sub.add_parser("compare")
+    s.add_argument("--a", default="ml", help="기준 조합 (기본 ml)")
+    s.add_argument("--b", default="mlt", help="비교 조합 (기본 mlt)")
     s.set_defaults(func=cmd_compare)
 
     s = sub.add_parser("case")
     s.add_argument("name")
-    s.add_argument("--mode", default="mlt", choices=list(MODES))
+    s.add_argument("--mode", default="mlt", help="입력 데이터 유형 조합 (기본 mlt)")
     s.set_defaults(func=cmd_case)
 
     args = p.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except ValueError as e:   # 잘못된 모드 등
+        p.error(str(e))

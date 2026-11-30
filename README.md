@@ -41,7 +41,8 @@ scripts/download_re2.sh all ./data
 python -m mso_rca --data ./data check            # 케이스 수와 관측 데이터 유형 확인
 python -m mso_rca --data ./data run --mode ml    # Metric+Log
 python -m mso_rca --data ./data run --mode mlt   # Metric+Log+Trace
-python -m mso_rca --data ./data compare          # 두 결과 비교
+python -m mso_rca --data ./data compare          # 두 결과 비교 (기본 ml vs mlt, --a/--b 로 지정)
+python -m mso_rca --data ./data run --mode mt    # 임의 조합: m·l·t 글자 또는 --mode metric,trace
 python -m mso_rca --data ./data case re2ob_checkoutservice_delay_1 --mode mlt   # 한 케이스의 근거
 ```
 
@@ -73,6 +74,22 @@ print(res.edges[:5])                   # 트레이스로 복원한 호출 그래
 | RE2-TT (Train Ticket) | 90.0% / 93.8% | 93.3% / 97.8% |
 
 - AC@k: 상위 k개 후보 안에 실제 원인 서비스가 있는 케이스 비율, Avg@5 = (AC@1+…+AC@5)/5 (RCAEval 정의)
+### 데이터 유형 조합별 결과
+
+`--mode`로 입력 데이터 유형을 골라 각 유형의 기여를 따로 볼 수 있습니다 (같은 180건, 이 저장소 코드 기준).
+
+| 입력 | AC@1 | AC@3 | Avg@5 |
+|---|---|---|---|
+| Metric | 92.2% | 97.8% | 96.3% |
+| Log | 1.7% | 12.2% | 13.2% |
+| Trace | 82.2% | 100.0% | 95.7% |
+| Metric + Log | 91.1% | 97.2% | 95.8% |
+| Metric + Trace | **93.3%** | **99.4%** | **98.4%** |
+| Log + Trace | 80.0% | 98.9% | 94.7% |
+| Metric + Log + Trace | 92.2% | 98.9% | 98.0% |
+
+RE2의 로그는 오류 키워드·신규 템플릿 신호가 약해 단독으로는 원인을 거의 가리지 못하고, 트레이스는 단독으로도 상위 3위 안에 모든 원인을 넣습니다.
+
 - 결정적 계산이라 몇 번을 돌려도 결과가 같습니다. Apple M4 Pro(8 프로세스)에서 두 모드 합쳐 약 5분.
 - 트레이스를 더하면 서비스 간 전파가 큰 네트워크 지연 유형의 AC@1이 80.0% → 90.0%로 오르고, 패킷 손실 유형은 76.7% → 73.3%로 조금 낮아집니다.
 
